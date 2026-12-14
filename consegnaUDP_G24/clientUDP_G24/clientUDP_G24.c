@@ -1,10 +1,5 @@
-/* Client UDP: contatta il server, riceve "OK", poi invia stringhe
-   e visualizza le vocali maiuscole ricevute, finche' non si inserisce
-   la stringa vuota */
-
-/* Direttive per il preprocessore */
-
-#if defined (_WIN32) /* se Windows includi l'opportuna libreria per le socket */
+//Librerie per garantire la portabilità
+#if defined (_WIN32)
 #include <winsock2.h>
 #else
 /* Unix (macOS, Linux): la socket si chiude con close() invece che con closesocket() */
@@ -19,19 +14,21 @@
 #include <stdlib.h>
 #include <ctype.h>
 
-#define BUFFER_SIZE 255 /* lunghezza massima di un messaggio */
+#define BUFFER_SIZE 255 //dimensione massima del buffer per le stringhe
 
+//Procedura per stampare i messaggi di errore
 void ErrorHandler(char *errorMessage) {
     printf("%s", errorMessage);
 }
 
+//Procedura per liberare le risorse della libreria winsock su windows
 void ClearWinSock() {
 #if defined (_WIN32)
     WSACleanup();
 #endif
 }
 
-/* legge una riga da tastiera e toglie l'a capo finale */
+//Procedura per leggere una riga da tastiera e togliere '\n'
 void leggiRiga(char *s, int max) {
     int len;
     if (fgets(s, max, stdin) == NULL) {
@@ -44,7 +41,7 @@ void leggiRiga(char *s, int max) {
     }
 }
 
-/* restituisce 1 se la stringa contiene solo lettere e cifre, 0 altrimenti */
+//Funzione che restituisce 1 se la stringa contiene solo lettere e cifre, 0 altrimenti */
 int alfanumerica(char *s) {
     int i;
     for (i = 0; s[i] != '\0'; i++) {
@@ -56,18 +53,19 @@ int alfanumerica(char *s) {
 }
 
 int main(void) {
-#if defined (_WIN32)
-    WSADATA wsaData;
-    int iResult = WSAStartup(MAKEWORD(2, 2), &wsaData);
-    if (iResult != 0) {
-        printf("error at WSAStartup\n");
-        return EXIT_FAILURE;
-    }
-#endif
+    //inizializzazione della libreria winsock (solo windows)
+    #if defined (_WIN32)
+        WSADATA wsaData;
+        int iResult = WSAStartup(MAKEWORD(2, 2), &wsaData);
+        if (iResult != 0) {
+            printf("error at WSAStartup\n");
+            return EXIT_FAILURE;
+        }
+    #endif
 
     int sock;
-    struct sockaddr_in servAddr;   /* indirizzo del server */
-    struct sockaddr_in fromAddr;   /* indirizzo di chi risponde */
+    struct sockaddr_in servAddr;   //indirizzo del server
+    struct sockaddr_in fromAddr;   //indirizzo di chi risponde
     unsigned int fromSize;
     char nomeHost[BUFFER_SIZE];
     char portaStr[16];
@@ -78,14 +76,16 @@ int main(void) {
     struct hostent *host;
     char *messaggioIniziale = "Ciao server!";
 
-    /* LETTURA DI NOME HOST E PORTA DEL SERVER */
+    //LETTURA DI NOME HOST E PORTA DEL SERVER
     printf("Nome host del server: ");
     leggiRiga(nomeHost, BUFFER_SIZE);
-    printf("Porta del server: ");
-    leggiRiga(portaStr, sizeof(portaStr));
-    porta = atoi(portaStr);
+    do {
+        printf("Porta del server (tra 5000 e 65535): ");
+        leggiRiga(portaStr, sizeof(portaStr));
+        porta = atoi(portaStr);
+    }while(porta < 5000 || porta > 65535);
 
-    /* DNS: dal nome dell'host ricavo il suo indirizzo IP */
+    //DNS: dal nome dell'host ricavo il suo indirizzo IP
     host = gethostbyname(nomeHost);
     if (host == NULL) {
         ErrorHandler("gethostbyname() fallita: host non trovato\n");
@@ -93,20 +93,21 @@ int main(void) {
         return EXIT_FAILURE;
     }
 
-    /* CREAZIONE DELLA SOCKET */
+    //CREAZIONE DELLA SOCKET
     if ((sock = socket(PF_INET, SOCK_DGRAM, IPPROTO_UDP)) < 0) {
         ErrorHandler("socket() fallita\n");
         ClearWinSock();
         return EXIT_FAILURE;
     }
 
-    /* COSTRUZIONE DELL'INDIRIZZO DEL SERVER */
+    //COSTRUZIONE DELL'INDIRIZZO DEL SERVER
     memset(&servAddr, 0, sizeof(servAddr));
     servAddr.sin_family = AF_INET;
     servAddr.sin_port = htons(porta);
-    memcpy(&servAddr.sin_addr, host->h_addr_list[0], host->h_length);
+    struct in_addr *ina = (struct in_addr*) host->h_addr_list[0];
+    servAddr.sin_addr = *ina;
 
-    /* INVIO DEL MESSAGGIO INIZIALE (punto 1) */
+    //INVIO DEL MESSAGGIO INIZIALE
     if (sendto(sock, messaggioIniziale, strlen(messaggioIniziale), 0,
                (struct sockaddr *) &servAddr, sizeof(servAddr)) != (int) strlen(messaggioIniziale)) {
         ErrorHandler("sendto() ha inviato un numero di byte diverso da quello atteso\n");
@@ -115,7 +116,7 @@ int main(void) {
         return EXIT_FAILURE;
     }
 
-    /* RICEZIONE DI "OK" (punto 4) */
+    //RICEZIONE DI "OK"
     fromSize = sizeof(fromAddr);
     recvMsgSize = recvfrom(sock, buffer, BUFFER_SIZE - 1, 0,
                            (struct sockaddr *) &fromAddr, &fromSize);
@@ -125,16 +126,24 @@ int main(void) {
         ClearWinSock();
         return EXIT_FAILURE;
     }
+    if (servAddr.sin_addr.s_addr != fromAddr.sin_addr.s_addr) {
+        fprintf(stderr, "Error: received a packet from unknown source.\n");
+        closesocket(sock);
+        ClearWinSock();
+        return EXIT_FAILURE;
+    }
     buffer[recvMsgSize] = '\0';
     printf("Ricevuto dal server: %s\n", buffer);
 
-    /* INVIO DELLE STRINGHE (punti 5-8) */
+    //INVIO DELLE STRINGHE
     while (1) {
         printf("Inserisci una stringa alfanumerica (invio per terminare): ");
         leggiRiga(buffer, BUFFER_SIZE);
 
-        /* stringa vuota: il client termina (punto 8) */
+        //stringa vuota: il client termina
         if (strlen(buffer) == 0) {
+            sendto(sock, buffer, 0, 0,
+                   (struct sockaddr *) &servAddr, sizeof(servAddr));
             break;
         }
 
@@ -156,9 +165,13 @@ int main(void) {
             ErrorHandler("recvfrom() fallita\n");
             continue;
         }
+        if (servAddr.sin_addr.s_addr != fromAddr.sin_addr.s_addr) {
+            fprintf(stderr, "Error: received a packet from unknown source.\n");
+            continue;
+        }
         buffer[recvMsgSize] = '\0';
 
-        /* visualizzo ogni vocale maiuscola ricevuta (punto 7) */
+        //visualizza ogni vocale maiuscola ricevuta
         printf("Vocali maiuscole ricevute: ");
         for (i = 0; buffer[i] != '\0'; i++) {
             if (buffer[i] == 'A' || buffer[i] == 'E' || buffer[i] == 'I'
@@ -169,7 +182,7 @@ int main(void) {
         printf("\n");
     }
 
-    /* CHIUSURA DELLA SOCKET */
+    //CHIUSURA DELLA SOCKET
     closesocket(sock);
     ClearWinSock();
     return EXIT_SUCCESS;
