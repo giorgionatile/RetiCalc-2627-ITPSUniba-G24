@@ -54,7 +54,7 @@ int main(void) {
     struct sockaddr_in servAddr;  //indirizzo del server
     struct sockaddr_in clntAddr; //indirizzo del client che ha appena scritto
     struct sockaddr_in clienteAttuale; //client che sta usando il server
-    int clientePresente = 0; //0 = nessun client ancora servito
+    int clientePresente = 0; //0 = nessun client servito
     unsigned int clntAddrLen;
     char buffer[BUFFER_SIZE];
     int recvMsgSize;
@@ -71,7 +71,7 @@ int main(void) {
     memset(&servAddr, 0, sizeof(servAddr));
     servAddr.sin_family = AF_INET;
     servAddr.sin_port = htons(PORT);
-    servAddr.sin_addr.s_addr = htonl(INADDR_ANY); /* accetta pacchetti su qualsiasi IP della macchina */
+    servAddr.sin_addr.s_addr = htonl(INADDR_ANY); //accetta pacchetti su qualsiasi IP della macchina
 
     //BIND DELLA SOCKET
     if (bind(sock, (struct sockaddr *) &servAddr, sizeof(servAddr)) < 0) {
@@ -93,6 +93,14 @@ int main(void) {
             ErrorHandler("recvfrom() fallita\n");
             continue;
         }
+
+        /*Nel caso in cui il client preme solo invio
+          (per risolvere eventuali problemi di assegnazione della stesa porta al client)*/
+        if (recvMsgSize == 0) {
+            clientePresente = 0;
+            continue;
+        }
+
         buffer[recvMsgSize] = '\0';
 
         //Se il pacchetto arriva da un client nuovo (IP o porta diversi), e' il messaggio iniziale
@@ -119,6 +127,7 @@ int main(void) {
             //Manipolaziione della stringa
             vocaliMaiuscole(buffer);
 
+            //Rinvio della stringa manipolata al client
             if (sendto(sock, buffer, strlen(buffer), 0,
                        (struct sockaddr *) &clntAddr, sizeof(clntAddr)) != (int) strlen(buffer)) {
                 ErrorHandler("sendto() ha inviato un numero di byte diverso da quello atteso\n");
